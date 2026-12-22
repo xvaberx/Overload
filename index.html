@@ -321,6 +321,152 @@ function stats(l){var n=0,v=0,rp=0;l.ex.forEach(function(e){e.sets.forEach(funct
 function better(a,b){var aw=+a.w||0,bw=+b.w||0;return aw>bw||(aw===bw&&(+a.r||0)>(+b.r||0))}
 function sessPBs(m){var out=[];m.ex.forEach(function(e){var best=null;e.sets.forEach(function(s){if(+s.r>0&&(!best||better(s,best)))best=s});if(!best)return;var prev=null,nm=e.name.toLowerCase();S.logs.forEach(function(l){if(l.id===m.id)return;l.ex.forEach(function(x){if(x.name.toLowerCase()!==nm)return;x.sets.forEach(function(s){if(+s.r>0&&(!prev||better(s,prev)))prev=s})})});if(prev&&better(best,prev))out.push({name:e.name,now:best,was:prev})});return out}
 function pbHtml(m){var p=sessPBs(m);return '<h3 style="margin:16px 0 4px">'+(p.length?p.length+(p.length===1?' PB':' PBs')+' this workout':'No PBs this time')+'</h3>'+(p.length?'<ul class="plain">'+p.map(function(x){return '<li><span>'+esc(x.name)+'<span class="pr">PB</span></span><span style="text-align:right">'+setTxt(x.name,x.now.w,x.now.r)+'<span class="sub" style="display:block;font-size:12px">was '+setTxt(x.name,x.was.w,x.was.r)+'</span></span></li>'}).join("")+'</ul>':'<p class="hint" style="margin:0">Beat your best weight, or the same weight for more reps, to set a PB.</p>')}
+/* ===== PT review: builds a detailed training summary to paste into Claude ===== */
+var ptOn=false,ptW=8,ptMsg="",ptShow=false;
+var MUSO=["Chest","Front delts","Side delts","Rear delts","Lats","Upper back","Lower back","Biceps","Triceps","Forearms","Quads","Hamstrings","Glutes","Adductors","Calves","Abs","Obliques"];
+var MUS=(function(){var m={},a=function(names,p,s){names.split("|").forEach(function(n){m[n.toLowerCase()]={p:p,s:s||[]}})};
+a("Bench press|Dumbbell bench press|Chest press machine|Push-up|Chest dip",["Chest"],["Triceps","Front delts"]);
+a("Decline bench press",["Chest"],["Triceps"]);
+a("Incline bench press|Incline dumbbell press|Incline chest press machine",["Chest","Front delts"],["Triceps"]);
+a("Cable fly|Low-to-high cable fly",["Chest"],["Front delts"]);
+a("Chest Fly (Machine)|Dumbbell fly|Pec deck",["Chest"]);
+a("Assisted pull-up|Pull-up",["Lats"],["Biceps","Upper back"]);
+a("Chin-up|Lat pulldown",["Lats"],["Biceps"]);
+a("Straight arm pulldown",["Lats"]);a("Pullover machine",["Lats"],["Chest"]);
+a("Barbell row",["Upper back","Lats"],["Biceps","Rear delts","Lower back"]);
+a("Cable row|Seated cable row|Machine row|Single-arm cable row|Dumbbell row|T-bar row",["Upper back","Lats"],["Biceps","Rear delts"]);
+a("Deadlift",["Hamstrings","Glutes","Lower back"],["Upper back","Quads","Forearms"]);
+a("Rack pull",["Lower back","Upper back"],["Glutes","Forearms"]);
+a("Hyperextension",["Lower back"],["Glutes","Hamstrings"]);
+a("Barbell curl|Cable curl|Dumbbell curl|EZ bar curl|Incline dumbbell curl|Seated Incline Dumbell Curl|Preacher curl|Concentration curl|Bayesian cable curl",["Biceps"]);
+a("Hammer curl|Rope hammer curl|Seated Incline Hammer Curl",["Biceps"],["Forearms"]);
+a("Reverse curl",["Forearms"],["Biceps"]);a("Wrist curl",["Forearms"]);
+a("Overhead triceps extension|Cable overhead triceps extension|Skull crusher|Triceps kickback|Triceps pushdown",["Triceps"]);
+a("Close grip bench press",["Triceps"],["Chest"]);
+a("Tricep Dips (Weighted)|Triceps dip (bodyweight)",["Triceps"],["Chest","Front delts"]);
+a("Arnold press|Dumbbell shoulder press|Overhead press|Shoulder press machine",["Front delts"],["Triceps","Side delts"]);
+a("Lateral raise|Cable lateral raise",["Side delts"]);a("Upright row",["Side delts"],["Upper back"]);
+a("Front raise",["Front delts"]);a("Face pull",["Rear delts"],["Upper back"]);
+a("Rear delt fly|Rear delt cable fly|Reverse pec deck",["Rear delts"],["Upper back"]);
+a("Shrug",["Upper back"]);
+a("Squat|Front squat|Hack squat|Smith machine squat|Goblet squat",["Quads"],["Glutes","Adductors"]);
+a("Leg press",["Quads"],["Glutes"]);
+a("Bulgarian split squat|Lunge|Reverse lunge|Walking lunge|Step-up",["Quads","Glutes"],["Hamstrings","Adductors"]);
+a("Leg extension",["Quads"]);a("Leg curl|Lying leg curl|Seated leg curl",["Hamstrings"]);
+a("Romanian deadlift",["Hamstrings","Glutes"],["Lower back"]);
+a("Sumo deadlift",["Glutes","Hamstrings","Quads"],["Lower back","Adductors"]);
+a("Hip thrust|Glute bridge|Glute kickback (cable)",["Glutes"],["Hamstrings"]);
+a("Hip abductor",["Glutes"]);a("Hip adductor",["Adductors"]);a("Calf raise|Seated calf raise",["Calves"]);
+a("Crunch|Cable crunch|Decline sit-up|Sit-up|Bicycle crunch|Leg raise|Hanging leg raise|Hanging knee raise|Ab wheel rollout|Dead bug|Plank|Mountain climber",["Abs"]);
+a("Russian twist|Cable woodchop|Side plank (Left)|Side plank (Right)|Pallof press",["Obliques"],["Abs"]);
+return m})();
+function musOf(n){var k=String(n||"").trim().toLowerCase();if(MUS[k])return MUS[k];if(inGrp("Mobility",n)||/stretch|mobility|pose|cat-cow|thoracic|dead hang/.test(k))return null;var r=function(re){return re.test(k)};
+  if(r(/hammer/))return{p:["Biceps"],s:["Forearms"]};if(r(/curl/)&&r(/leg|ham/))return{p:["Hamstrings"],s:[]};if(r(/curl/))return{p:["Biceps"],s:[]};
+  if(r(/tricep|pushdown|skull|kickback|extension/)&&!r(/leg|back ext/))return{p:["Triceps"],s:[]};if(r(/lateral|side raise/))return{p:["Side delts"],s:[]};
+  if(r(/rear delt|reverse fly|face pull/))return{p:["Rear delts"],s:["Upper back"]};if(r(/shoulder|overhead press|military/))return{p:["Front delts"],s:["Triceps","Side delts"]};
+  if(r(/incline/)&&r(/press|fly/))return{p:["Chest","Front delts"],s:["Triceps"]};if(r(/bench|chest|fly|pec|push-?up/))return{p:["Chest"],s:["Triceps","Front delts"]};
+  if(r(/pulldown|pull-?up|chin/))return{p:["Lats"],s:["Biceps"]};if(r(/row/))return{p:["Upper back","Lats"],s:["Biceps","Rear delts"]};
+  if(r(/rdl|romanian|stiff/))return{p:["Hamstrings","Glutes"],s:["Lower back"]};if(r(/deadlift/))return{p:["Hamstrings","Glutes","Lower back"],s:["Upper back"]};
+  if(r(/squat|leg press|lunge|split/))return{p:["Quads"],s:["Glutes"]};if(r(/leg ext/))return{p:["Quads"],s:[]};if(r(/glute|hip thrust|bridge/))return{p:["Glutes"],s:["Hamstrings"]};
+  if(r(/calf/))return{p:["Calves"],s:[]};if(r(/crunch|sit-?up|plank|ab |abs|leg raise|knee raise/))return{p:["Abs"],s:[]};
+  var g={Chest:["Chest"],Back:["Lats","Upper back"],Shoulders:["Front delts"],Legs:["Quads"],Abs:["Abs"]};for(var gn in g)if(inGrp(gn,n))return{p:g[gn],s:[]};
+  return{p:[],s:[],unknown:true}}
+function ptDate(s){var p=String(s).split("-");return new Date(+p[0],+p[1]-1,+p[2])}
+function ptIso(d){return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function ptMon(d){var x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()-((x.getDay()+6)%7));return x}
+function ptSet(n,s){var w=+s.w||0,r=+s.r||0;if(isTimed(n))return (w?fmt(w)+"kg x ":"")+r+"s";return w?fmt(w)+"x"+r:r+" reps"}
+function ptE1(s){var w=+s.w||0,r=+s.r||0;return w&&r?w*(1+r/30):0}
+function ptText(){
+  var DAY=864e5,now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate()),pr=S.prof||{};
+  var all=TL().filter(function(l){return l.ex&&l.ex.some(function(e){return e.sets&&e.sets.length})}).slice().sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0});
+  var from=ptW?new Date(today.getTime()-ptW*7*DAY+DAY):(all.length?ptDate(all[0].date):today),fromS=ptIso(from);
+  var win=all.filter(function(l){return l.date>=fromS});
+  var first=all.length?ptDate(all[0].date):today,spanDays=Math.max(1,Math.round((today-(from>first?from:first))/DAY)+1),spanW=Math.max(1,spanDays/7);
+  var L=[],P=function(x){L.push(x)};
+  P("You are my personal trainer and strength coach. Below is a detailed export from my workout tracking app, Overload. Review it like a good PT going through a client's training log, and give me an honest, specific critique. Please cover:");
+  P("1. Overall verdict: what's working, and the single biggest thing holding me back.");
+  P("2. Muscle balance: gaps, under- or over-trained muscles and imbalances (push vs pull, quads vs hamstrings, front vs rear delts). Use the weekly sets table and compare with sensible ranges for my goal.");
+  P("3. Exercise selection: anything missing, redundant or worth swapping, and why. Suggest specific replacements.");
+  P("4. Progression: which lifts are moving and which have stalled, and exactly what to do about each one (load, reps, sets, technique, deload).");
+  P("5. Volume, intensity, rep ranges, frequency and session length: too much, too little or about right?");
+  P("6. Consistency and recovery: training frequency, gaps, skipped routines.");
+  P("7. A concrete plan for the next 4 weeks: changes to each routine with exercises, sets x reps and target weights.");
+  P("Be direct and specific; no padding. If something important is missing (nutrition, sleep, body weight, injuries), tell me what you'd need and ask me.");
+  P("");
+  P("# About me");
+  var ab=[["Goal",pr.goal],["Age",pr.age],["Height",pr.height],["Body weight",pr.bw],["Training experience",pr.exp],["Days per week I can train",pr.days],["Injuries or limitations",pr.inj],["Other notes",pr.notes]];
+  var anyAb=false;ab.forEach(function(x){if(String(x[1]||"").trim()){anyAb=true;P("- "+x[0]+": "+String(x[1]).trim())}});
+  if(!anyAb)P("- (Not filled in. Ask me about my goal, age, body weight, experience and any injuries.)");
+  P("");
+  P("# Overview");
+  P("- Export date: "+ptIso(today)+". Units: kg. Weights are the load lifted (dumbbell exercises are usually per dumbbell). Set notation: 70x10 = 70 kg for 10 reps; '12 reps' = bodyweight; '45s' = held for 45 seconds.");
+  P("- Period covered: "+(ptW?"last "+ptW+" weeks":"all time")+" ("+fromS+" to "+ptIso(today)+"). Tracking since "+(all.length?all[0].date:"n/a")+"; "+all.length+" workouts logged in total.");
+  if(!win.length){P("- No workouts logged in this period.")}
+  else{
+    var sets=0,vol=0,dur=0,dn=0;win.forEach(function(l){var st=stats(l);sets+=st.sets;vol+=st.vol;if(l.dur){dur+=l.dur;dn++}});
+    P("- Workouts in period: "+win.length+" (average "+fmt(Math.round(win.length/spanW*10)/10)+" per week). Total working sets: "+sets+". Average session length: "+(dn?Math.round(dur/dn/60000)+" min":"n/a")+".");
+    var last=ptDate(win[win.length-1].date),gap=0;for(var i=1;i<all.length;i++){var g=Math.round((ptDate(all[i].date)-ptDate(all[i-1].date))/DAY);if(all[i].date>=fromS&&g>gap)gap=g}
+    P("- Days since last workout: "+Math.round((today-last)/DAY)+". Longest gap between workouts in period: "+(gap?gap+" days":"n/a")+".");
+    var mt=S.logs.filter(function(l){var p=S.plans.find(function(x){return x.id===l.planId});return p&&p.maint&&l.date>=fromS}).length;
+    if(S.plans.some(function(p){return p.maint}))P("- Warm-up / cool-down / stretching sessions logged in period: "+mt+".");
+  }
+  P("");
+  P("# Current routines");
+  var rot=S.plans.filter(inRot),bon=S.plans.filter(function(p){return p.bonus&&!p.maint}),mn=S.plans.filter(function(p){return p.maint});
+  var pl=function(p){P("## "+p.name+(p.desc?" ("+p.desc+")":""));(p.ex||[]).forEach(function(e){var tm=isTimed(e.name);P("- "+e.name+": "+e.sets+" x "+(tm?e.reps+"s":e.reps)+(+e.w?" @ "+fmt(+e.w)+" kg":"")+" ["+(function(m){return m?(m.p.join(", ")||"unclassified")+(m.s.length?"; also "+m.s.join(", "):""):"mobility"})(musOf(e.name))+"]")})};
+  if(rot.length){P("Rotation, done in this order and repeated: "+rot.map(function(p){return p.name}).join(" > ")+".");rot.forEach(pl)}else P("(No routines in rotation.)");
+  if(bon.length){P("Extra routines, done when I choose (not in the rotation):");bon.forEach(pl)}
+  if(mn.length){P("Maintenance (warm-up, cool-down, stretching):");mn.forEach(pl)}
+  if(win.length&&rot.length){var cnt2={};win.forEach(function(l){cnt2[l.planName]=(cnt2[l.planName]||0)+1});P("Workouts done per routine in period: "+Object.keys(cnt2).map(function(k){return k+" "+cnt2[k]}).join(", ")+".")}
+  P("");
+  if(win.length){
+    P("# Weekly working sets per muscle");
+    P("Average completed sets per week over the period. A set counts 1 for each main muscle worked and 0.5 for each secondary muscle. Stretching is left out.");
+    var mv={};MUSO.forEach(function(k){mv[k]=0});var unk={};
+    win.forEach(function(l){l.ex.forEach(function(e){var m=musOf(e.name);if(!m)return;var n=e.sets.filter(function(s){return +s.r>0}).length;if(m.unknown){unk[e.name]=1;return}m.p.forEach(function(k){mv[k]+=n});m.s.forEach(function(k){mv[k]+=n*0.5})})});
+    MUSO.forEach(function(k){var v=Math.round(mv[k]/spanW*10)/10;P("- "+k+": "+fmt(v)+(v===1?" set/week":" sets/week")+(v===0?" (NOT TRAINED)":v<4?" (low)":""))});
+    if(Object.keys(unk).length)P("- Not classified (check these yourself): "+Object.keys(unk).join(", "));
+    var sum=function(ks){return ks.reduce(function(t,k){return t+mv[k]},0)/spanW},push=sum(["Chest","Front delts","Triceps"]),pull=sum(["Lats","Upper back","Rear delts","Biceps"]);
+    P("- Push : pull sets = "+fmt(Math.round(push*10)/10)+" : "+fmt(Math.round(pull*10)/10)+". Quads : hamstrings = "+fmt(Math.round(mv.Quads/spanW*10)/10)+" : "+fmt(Math.round(mv.Hamstrings/spanW*10)/10)+". Front : rear delts = "+fmt(Math.round(mv["Front delts"]/spanW*10)/10)+" : "+fmt(Math.round(mv["Rear delts"]/spanW*10)/10)+".");
+    P("");
+    P("# Weekly totals");
+    var wk={},w0=ptMon(from);for(var t=w0.getTime();t<=today.getTime();t+=7*DAY){wk[ptIso(new Date(t))]={n:0,s:0,v:0}}
+    win.forEach(function(l){var k=ptIso(ptMon(ptDate(l.date)));if(!wk[k])wk[k]={n:0,s:0,v:0};var st=stats(l);wk[k].n++;wk[k].s+=st.sets;wk[k].v+=st.vol});
+    Object.keys(wk).sort().forEach(function(k){P("- Week of "+k+(k===ptIso(ptMon(today))?" (this week so far)":"")+": "+wk[k].n+(wk[k].n===1?" workout, ":" workouts, ")+wk[k].s+" sets, "+fmt(Math.round(wk[k].v))+" kg volume")});
+    P("");
+    P("# Progress by exercise");
+    P("Best set = heaviest weight, or most reps at that weight. e1RM = estimated one-rep max (Epley), for comparing sets across rep ranges.");
+    var names=[];win.forEach(function(l){l.ex.forEach(function(e){if(names.indexOf(e.name)<0&&e.sets.some(function(s){return +s.r>0}))names.push(e.name)})});
+    names.forEach(function(n){var nl=n.toLowerCase(),ses=[];all.forEach(function(l){l.ex.forEach(function(e){if(e.name.toLowerCase()!==nl)return;var ok=e.sets.filter(function(s){return +s.r>0});if(!ok.length)return;var b=null;ok.forEach(function(s){if(!b||better(s,b))b=s});ses.push({d:l.date,sets:ok,b:b})})});
+      if(!ses.length)return;var pb=null,pbI=0;ses.forEach(function(x,i){if(!pb||better(x.b,pb)){pb=x.b;pbI=i}});var inW=ses.filter(function(x){return x.d>=fromS});
+      var reps=[];inW.forEach(function(x){x.sets.forEach(function(s){reps.push(+s.r)})});var since=ses.length-1-pbI,f=inW[0],lt=inW[inW.length-1];
+      var line="- "+n+": "+inW.length+" session"+(inW.length===1?"":"s")+" in period. All-time best "+ptSet(n,pb)+" ("+ses[pbI].d+")."+(inW.length>1?" First in period "+ptSet(n,f.b)+", latest "+ptSet(n,lt.b)+".":"");
+      var e1=ptE1(f.b),e2=ptE1(lt.b);if(inW.length>1&&e1&&e2)line+=" e1RM "+fmt(Math.round(e1*10)/10)+" > "+fmt(Math.round(e2*10)/10)+" kg ("+(e2>=e1?"+":"")+fmt(Math.round((e2-e1)/e1*1000)/10)+"%).";
+      if(reps.length)line+=" "+(isTimed(n)?"Hold range ":"Rep range ")+Math.min.apply(null,reps)+"-"+Math.max.apply(null,reps)+(isTimed(n)?"s":"")+".";
+      if(ses.length>1)line+=since===0?" PB set in latest session.":" "+since+" session"+(since===1?"":"s")+" since last PB"+(since>=3?" (STALLED)":"")+".";
+      P(line)});
+    P("");
+    P("# Workout log (most recent first)");
+    win.slice().reverse().slice(0,20).forEach(function(l){P("## "+l.date+": "+l.planName+(l.dur?" ("+Math.round(l.dur/60000)+" min)":""));
+      l.ex.forEach(function(e){var ok=e.sets.filter(function(s){return +s.r>0});if(ok.length)P("- "+e.name+": "+ok.map(function(s){return ptSet(e.name,s)}).join(", "))});
+      if(l.note)P("Notes: "+String(l.note).replace(/\s+/g," ").trim())});
+    if(win.length>20)P("(Showing the 20 most recent of "+win.length+" workouts.)");
+    P("");
+  }
+  P("# Not included");
+  P("Nutrition, body-weight trend, sleep and steps aren't tracked in Overload. If I paste them below, use them in your assessment.");
+  return L.join("\n")}
+function ptCopy(){var txt=ptText(),done=function(ok){ptMsg=ok?"Copied. Paste it into a new Claude chat.":"Couldn't copy automatically. Tap Show what gets copied, then select the text and copy it.";if(!ok)ptShow=true;render()};
+  try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){done(true)},function(){done(fallback())});return}}catch(e){}
+  done(fallback());
+  function fallback(){try{var ta=document.createElement("textarea");ta.value=txt;ta.setAttribute("readonly","");ta.style.position="fixed";ta.style.top="-1000px";document.body.appendChild(ta);ta.select();ta.setSelectionRange(0,txt.length);var ok=document.execCommand("copy");ta.remove();return ok}catch(e){return false}}}
+function viewPT(){var pr=S.prof||{},f=function(k,lab,ph){return '<label class="sub" for="pf_'+k+'" style="display:block;margin:12px 0 4px">'+lab+'</label><input id="pf_'+k+'" data-prof="'+k+'" value="'+esc(pr[k]||"")+'" placeholder="'+esc(ph)+'" autocomplete="off" style="text-align:left;height:40px;padding:0 10px;border:1px solid var(--ink);border-radius:0;background:transparent;width:100%;box-sizing:border-box;font:inherit">'};
+  return '<button class="lnk back" data-act="ptback">‹ Back</button><h2 class="hf wn" style="margin:8px 0 2px">PT review</h2><p style="margin:6px 0 0">Copies a detailed summary of your training to paste into Claude for a personal-trainer style critique: muscle balance, gaps, stalled lifts, exercise choice and a plan for the next 4 weeks.</p>'+
+  '<h3 class="hf wn" style="margin:24px 0 0">Period</h3><div class="tf" style="margin-top:8px">'+[[4,"4 wk"],[8,"8 wk"],[12,"12 wk"],[0,"All"]].map(function(k){return '<button data-act="ptw" data-v="'+k[0]+'" aria-pressed="'+(ptW===k[0])+'">'+k[1]+'</button>'}).join("")+'</div>'+
+  '<div style="margin:24px 0 6px"><button class="btn full" data-act="ptcopy">Copy for Claude</button></div>'+(ptMsg?'<p class="hint" role="status" style="margin:6px 0 0">'+esc(ptMsg)+'</p>':'')+
+  '<h3 class="hf wn" style="margin:28px 0 0">About you</h3><p class="hint" style="margin:4px 0 0">Optional, but it makes the critique much better. Saved and included every time.</p>'+
+  f("goal","Goal","e.g. build muscle, lose fat, get stronger")+f("age","Age","e.g. 34")+f("height","Height","e.g. 180 cm")+f("bw","Body weight","e.g. 82 kg")+f("exp","Training experience","e.g. 2 years, on and off")+f("days","Days per week you can train","e.g. 4")+f("inj","Injuries or limitations","e.g. dodgy left shoulder")+f("notes","Anything else","e.g. home gym, no barbell")+
+  '<div style="margin:24px 0 40px"><button class="lnk" data-act="ptshow" style="display:inline;width:auto;text-decoration:underline;color:var(--mute)">'+(ptShow?"Hide":"Show")+' what gets copied</button>'+(ptShow?'<pre style="white-space:pre-wrap;font-size:12px;line-height:1.45;border:1px solid var(--line);padding:10px;margin-top:10px;user-select:text;-webkit-user-select:text">'+esc(ptText())+'</pre>':'')+'</div>'}
 function viewLog(){
   var np=nextPlan(),m=sumId&&S.logs.find(function(x){return x.id===sumId});
   if(m){var st=stats(m),pl=m.planId&&S.plans.find(function(x){return x.id===m.planId}),ch=pl&&m.rx&&(m.rx.length!==pl.ex.length||m.rx.some(function(x,i){return x.name!==pl.ex[i].name||x.sets!==pl.ex[i].sets}));return '<h2 style="margin:8px 0 2px">Workout complete</h2><div class="sub" style="margin-bottom:12px">'+esc(m.planName)+', '+m.date+'</div>'+(m.note?'<p style="white-space:pre-line;margin:0 0 12px">'+esc(m.note)+'</p>':'')+'<ul class="plain"><li><span>Time</span><span>'+clock(m.dur||0)+'</span></li><li><span>Total sets</span><span>'+st.sets+'</span></li><li><span>Total volume</span><span>'+fmt(st.vol)+' kg</span></li></ul>'+pbHtml(m)+'<h3 style="margin:16px 0 4px">Exercises</h3><ul class="plain">'+m.ex.map(function(e){return '<li><span>'+esc(e.name)+'</span><span>'+e.sets.length+(e.sets.length===1?' set':' sets')+'</span></li>'}).join("")+'</ul>'+(ch&&!m.upd?'<div style="margin:18px 0 0"><button class="btn ghost" data-act="updr">Update saved routine</button></div>':'')+(m.upd?'<p class="hint" style="margin-top:18px">Saved routine updated.</p>':'')+'<div style="margin:18px 0"><button class="btn full" data-act="sumdone">Done</button></div>'+(S.plans.some(function(p){return p.maint})?'<div style="text-align:center;margin:0 0 18px"><button class="btn ghost xs" data-act="gomaint" style="color:var(--mute);border-color:var(--mute)">Go to Maintenance</button></div>':'')+''}
@@ -350,7 +496,7 @@ function viewWorkout(){
   if(S.draft)return pick==="workout"?viewPicker():viewDraft();
   if(!S.plans.length)return '<p class="hint">No routines yet. Create one in the Build tab, or start an empty workout.</p><div style="margin:14px 0"><button class="btn ghost xs" data-act="blank">Empty workout</button></div>';
   return '<div class="gocenter"><div class="gostack">'+S.plans.filter(inRot).map(function(p){var c=colOf(p.id);return '<button class="go rt" data-act="start" data-id="'+p.id+'" style="background:'+c+';color:'+inkOn(c)+'">'+esc(p.name)+'</button>'}).join("")+'</div></div>'}
-function viewProgress(){return master?viewMaster():histAll?viewHistAll():viewCal()+viewHistory()+'<div style="margin-top:28px"><h3 class="hf wn" style="margin-bottom:4px">Exercise Data</h3>'+viewProgress0()+'</div>'+'<button class="lnk" data-act="master" style="display:block;margin:28px 0 8px"><span class="hf wn" style="display:block;font-weight:700;font-size:18px">Master list</span><span style="display:block;font-size:14px;margin:2px 0">Personal bests for all logged exercises.</span><span class="sub">Click to view</span></button>'}
+function viewProgress(){return ptOn?viewPT():master?viewMaster():histAll?viewHistAll():viewCal()+viewHistory()+'<div style="margin-top:28px"><h3 class="hf wn" style="margin-bottom:4px">Exercise Data</h3>'+viewProgress0()+'</div>'+'<button class="lnk" data-act="master" style="display:block;margin:28px 0 8px"><span class="hf wn" style="display:block;font-weight:700;font-size:18px">Master list</span><span style="display:block;font-size:14px;margin:2px 0">Personal bests for all logged exercises.</span><span class="sub">Click to view</span></button>'+'<button class="lnk" data-act="pt" style="display:block;margin:20px 0 8px"><span class="hf wn" style="display:block;font-weight:700;font-size:18px">PT review</span><span style="display:block;font-size:14px;margin:2px 0">Copy your training summary for Claude to critique.</span><span class="sub">Click to open</span></button>'}
 function parseBk(t){try{var j=JSON.parse(t),x=j&&j.format==="overload-backup"?j.data:j;return x&&Array.isArray(x.plans)&&Array.isArray(x.logs)?x:null}catch(e){return null}}
 function viewData(){return '<h3 style="margin:0 0 4px">Sync</h3><p class="hint">Your routines and workouts sync between your devices'+(acctEmail?' through your account, signed in as '+esc(acctEmail):'')+'.</p><p class="hint" id="syncmsg">'+esc(syncMsg)+'</p><p class="hint">This device: '+cnt(S)+'.</p><div><button class="btn ghost xs" data-act="syncnow">Sync now</button></div><div style="margin-top:14px"><button class="btn ghost xs" style="flex:none;width:150px" data-act="loadacct">'+(dcf==="loadacct"?'Really?':'Load from account')+'</button></div><p class="hint">Replaces the data on this device with the copy in your account. The old copy on this device is kept aside.</p>'+(acctEmail?'<div style="margin-top:14px"><button class="btn ghost xs" style="flex:none;width:150px" data-act="signout">'+(dcf==="signout"?'Really?':'Sign out')+'</button></div><p class="hint">Your data stays in your account.</p>':'')+''+'<h3 style="margin:28px 0 4px">Back up</h3><p class="hint">Saves a file with all your routines, exercises and workouts.</p><div><button class="btn ghost xs" data-act="backup">Back up data</button> <span id="bkmsg" class="hint"></span></div><div id="bkarea"></div>'+'<h3 style="margin:28px 0 4px">Restore</h3><p class="hint">Choose a backup file, or paste its text, to replace the data on this device. The old copy is kept aside.</p><input type="file" id="rsfile" accept=".json,application/json,text/plain" aria-label="Backup file"><textarea id="rstext" aria-label="Backup text" placeholder="Or paste backup text here" style="margin-top:8px;min-height:0;height:90px;font-size:12px">'+esc(rsTxt)+'</textarea><div style="margin-top:8px"><button class="btn ghost xs" style="width:150px" data-act="restore">'+(dcf==="restore"?'Really?':'Restore backup')+'</button></div><p class="hint" role="status">'+esc(rsMsg)+'</p>'}
 function viewRoutines(){
@@ -402,7 +548,7 @@ function render(){
 }
 document.addEventListener("click",function(ev){
   unlockAudio();var cf=dcf;dcf=null;var b=ev.target.closest("[data-act]"),off=(exadd||exedit)&&!ev.target.closest(".exrow");if(off){exadd=null;exedit=null}if(!b){if(cf||off)render();return}var a=b.dataset.act;
-  if(a==="tab"){tab=b.dataset.v;pro=null;smenu={};openId=null;master=false;histAll=false;calM=0;bld=null;pick=null;sumId=null;exedit=null;exadd=null;infoEx=null;rsMsg=""}
+  if(a==="tab"){tab=b.dataset.v;pro=null;smenu={};openId=null;master=false;ptOn=false;ptMsg="";ptShow=false;histAll=false;calM=0;bld=null;pick=null;sumId=null;exedit=null;exadd=null;infoEx=null;rsMsg=""}
   else if(a==="newr"){bld={id:null,name:"",ex:[],maint:b.dataset.k==="mnt"};smenu={}}
   else if(a==="editr"){var rp=S.plans.find(function(x){return x.id===b.dataset.id});bld={id:rp.id,name:rp.name,bonus:!!rp.bonus,maint:!!rp.maint,desc:rp.desc||"",descOn:!!rp.desc,ex:rp.ex.map(function(x){return{name:x.name,w:x.w||"",wt:!!x.wt,tm:isTimed(x.name),sets:x.sets,reps:x.reps}})}}
   else if(a==="startempty"){tab="workout"}
@@ -460,6 +606,11 @@ document.addEventListener("click",function(ev){
   else if(a==="open"){openId=b.dataset.id}
   else if(a==="dellog"){var lk="dellog|"+b.dataset.id;if(cf===lk){(S.gone=S.gone||[]).push(b.dataset.id);S.logs=S.logs.filter(function(x){return x.id!==b.dataset.id});if(openId===b.dataset.id)openId=null;if(sumId===b.dataset.id)sumId=null;save()}else dcf=lk}
   else if(a==="master"){master=true;try{window.scrollTo(0,0)}catch(x){}}
+else if(a==="pt"){ptOn=true;ptMsg="";ptShow=false;try{window.scrollTo(0,0)}catch(x){}}
+else if(a==="ptback"){ptOn=false;ptMsg="";ptShow=false;try{window.scrollTo(0,0)}catch(x){}}
+else if(a==="ptw"){ptW=+b.dataset.v;ptMsg=""}
+else if(a==="ptshow"){ptShow=!ptShow}
+else if(a==="ptcopy"){ptCopy();return}
   else if(a==="mback"){master=false}
   else if(a==="chartr"){chartR=b.dataset.v}
   else if(a==="calprev"){calM--}
@@ -486,7 +637,7 @@ document.addEventListener("click",function(ev){
   render()});
 document.addEventListener("input",function(ev){
   var t=ev.target;if(t.id==="rstext"){rsTxt=t.value;return}if(t.id==="dnote"&&S.draft){S.draft.note=t.value;save();return}if(t.dataset&&t.dataset.n&&S.draft){S.draft.ex[+t.dataset.i].name=t.value;save();return}if(bld){if(t.id==="rname")bld.name=t.value;else if(t.id==="rdesc")bld.desc=t.value;else if(t.dataset.b==="name"&&t.value==="__custom"){var cr=bld.ex[+t.dataset.i];cr.custom=true;cr.name="";render();return}else if(t.dataset.b){bld.ex[+t.dataset.i][t.dataset.b]=t.value;if(t.dataset.b==="name"&&t.tagName==="SELECT"){var be=bld.ex[+t.dataset.i],nt=isTimed(be.name);if(nt!==!!be.tm){be.reps=nt?30:8;be.tm=nt}render()}}return}if(t.dataset&&t.dataset.f&&S.draft){var ci=+t.dataset.i,cj=+t.dataset.j,cs=S.draft.ex[ci].sets;cs[cj][t.dataset.f]=t.value;if(t.dataset.f==="w"){for(var ck=cj+1;ck<cs.length;ck++){if(cs[ck].ok)continue;cs[ck].w=t.value;var cel=document.querySelector('input[data-f="w"][data-i="'+ci+'"][data-j="'+ck+'"]');if(cel)cel.value=t.value}}save()}});
-document.addEventListener("change",function(ev){var t=ev.target;if(t.id==="rsfile"){var f=t.files&&t.files[0];if(f){var fr=new FileReader();fr.onload=function(){rsTxt=String(fr.result||"");var x=$("#rstext");if(x)x.value=rsTxt;rsMsg=parseBk(rsTxt)?"Backup loaded. Tap Restore backup.":"That file isn't an Overload backup.";render()};fr.readAsText(f)}return}if(t.id==="exSel"){selEx=t.value;render()}else if(t.dataset&&t.dataset.r!==undefined&&S.draft){S.draft.ex[+t.dataset.r].rest=+t.value;save();render()}else if(t.dataset&&t.dataset.sw!==undefined&&S.draft){var se=S.draft.ex[+t.dataset.sw];se.prev=se.name;se.name=t.value;var sg2=suggest(se.name,se.reps||8),w2=sg2&&sg2.top?sg2.top:"";var wasT=isTimed(se.prev),nowT=isTimed(se.name);if(wasT!==nowT){se.reps=nowT?30:8}se.sets.forEach(function(s){if(!s.ok){s.w=w2;if(wasT!==nowT)s.r=se.reps}});save();render()}});
+document.addEventListener("change",function(ev){var t=ev.target;if(t.dataset&&t.dataset.prof){if(!S.prof)S.prof={};S.prof[t.dataset.prof]=t.value.trim();save();return}if(t.id==="rsfile"){var f=t.files&&t.files[0];if(f){var fr=new FileReader();fr.onload=function(){rsTxt=String(fr.result||"");var x=$("#rstext");if(x)x.value=rsTxt;rsMsg=parseBk(rsTxt)?"Backup loaded. Tap Restore backup.":"That file isn't an Overload backup.";render()};fr.readAsText(f)}return}if(t.id==="exSel"){selEx=t.value;render()}else if(t.dataset&&t.dataset.r!==undefined&&S.draft){S.draft.ex[+t.dataset.r].rest=+t.value;save();render()}else if(t.dataset&&t.dataset.sw!==undefined&&S.draft){var se=S.draft.ex[+t.dataset.sw];se.prev=se.name;se.name=t.value;var sg2=suggest(se.name,se.reps||8),w2=sg2&&sg2.top?sg2.top:"";var wasT=isTimed(se.prev),nowT=isTimed(se.name);if(wasT!==nowT){se.reps=nowT?30:8}se.sets.forEach(function(s){if(!s.ok){s.w=w2;if(wasT!==nowT)s.r=se.reps}});save();render()}});
 function swapOpts(cur){var inLib=false,o=getLib().map(function(g){return '<optgroup label="'+g[0]+'">'+g[1].map(function(n){if(n===cur)inLib=true;return '<option'+(n===cur?' selected':'')+'>'+esc(n)+'</option>'}).join("")+'</optgroup>'}).join("");return (inLib||!cur?'':'<option selected>'+esc(cur)+'</option>')+o}
 function chooseOpts(cur){return '<option value=""'+(cur?'':' selected')+' disabled>Choose exercise</option>'+swapOpts(cur)+'<option value="__custom">Custom exercise</option>'}
 function modalHtml(){if(pro){var pl=S.plans.filter(function(p){return pro==="mnt"?p.maint:!p.maint});return '<div class="mback"><div class="mwin"><h3 class="hf" style="margin-bottom:4px">Re-order '+(pro==="mnt"?'Maintenance':'Routines')+'</h3><p class="hint">Press and drag to move a routine.</p><ul class="plain" id="rolist">'+pl.map(function(p){return '<li class="ri" data-id="'+p.id+'"><span class="rnm" style="color:'+colOf(p.id)+'">'+esc(p.name)+'</span><span>≡</span></li>'}).join("")+'</ul><div class="row" style="margin-top:12px"><button class="btn full" data-act="prosave">Save</button><button class="btn ghost" data-act="procancel">Cancel</button></div></div></div>'}if(rmx&&S.draft)return '<div class="mback"><div class="mwin"><h3 class="hf" style="margin-bottom:4px">Remove exercise</h3><p class="hint">Tap an exercise, then tap again to remove it.</p><ul class="plain">'+S.draft.ex.map(function(e,i){var arm=dcf==="rmx|"+i;return '<li><button class="lnk" data-act="rmxpick" data-i="'+i+'" style="padding:8px 0"><span>'+esc(e.name||"New exercise")+'</span><span class="'+(arm?'wn':'sub')+'">'+(arm?'Tap again':'Remove')+'</span></button></li>'}).join("")+'</ul>'+(S.draft.ex.length?'':'<p class="hint">No exercises left.</p>')+'<div style="margin-top:12px"><button class="btn full" data-act="rmxdone">Done</button></div></div></div>';if(!ro||!S.draft)return "";return '<div class="mback"><div class="mwin"><h3 style="margin-bottom:4px">Re-order exercises</h3><p class="hint">Press and drag to move an exercise.</p><ul class="plain" id="rolist">'+S.draft.ex.map(function(e,i){return '<li class="ri" data-i="'+i+'"><span>'+esc(e.name||"New exercise")+'</span><span>≡</span></li>'}).join("")+'</ul><div class="row" style="margin-top:12px"><button class="btn full" data-act="rosave">Save</button><button class="btn ghost" data-act="rocancel">Cancel</button></div></div></div>'}
